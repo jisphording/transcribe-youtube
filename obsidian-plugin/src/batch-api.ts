@@ -117,6 +117,8 @@ export interface QueueItemBody {
     folders: { youtube: string; podcast: string; resources: string };
     scan_roots: string[];
     allow_duplicate: boolean;
+    upgrade_note?: string;
+    upgrade_sha256?: string;
 }
 
 export const enqueueItem = (apiUrl: string, body: QueueItemBody) => call<Batch>(apiUrl, "/queue", "POST", body);

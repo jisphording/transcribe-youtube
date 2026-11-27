@@ -1,4 +1,4 @@
-import { App, TFile } from "obsidian";
+import type { App, TFile } from "obsidian";
 
 export type MediaSource = "youtube" | "podcast" | "web" | null;
 export type CollectionSource = "youtube" | "podcast" | null;
@@ -47,7 +47,7 @@ export function extractVideoId(url: string): string | null {
     const patterns = [
         /[?&]v=([a-zA-Z0-9_-]{11})/,
         /youtu\.be\/([a-zA-Z0-9_-]{11})/,
-        /embed\/([a-zA-Z0-9_-]{11})/,
+        /(?:embed|shorts|live)\/([a-zA-Z0-9_-]{11})/,
     ];
     for (const pattern of patterns) {
         const match = url.match(pattern);
@@ -64,6 +64,68 @@ export function extractAppleEpisodeId(url: string): string | null {
 export function extractAppleShowId(url: string): string | null {
     const match = url.match(/\/id(\d+)/);
     return match ? match[1] : null;
+}
+
+// Mirror of backend vault._section_heads + _TRANSCRIPT_HEADING: headings inside fenced code don't count.
+export function noteHasTranscript(content: string): boolean {
+    let fence = "";
+    for (const line of content.split("\n")) {
+        const m = line.match(/^ {0,3}(`{3,}|~{3,})/);
+        if (fence) {
+            if (m && m[1][0] === fence[0] && m[1].length >= fence.length && !line.slice(m[0].length).trim()) fence = "";
+        } else if (m && !(m[1][0] === "`" && line.slice(m[0].length).includes("`"))) {
+            fence = m[1];
+        } else if (/^##[ \t]+Transcript(?:[ \t]+\*\(via [^\r\n]+\)\*)?[ \t]*\r?$/.test(line)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Same shape as the backend's merge_transcript() frontmatter match; works on every Obsidian version.
+export function splitFrontmatter(content: string): { frontmatter: string | null; contentStart: number } {
+    const m = content.match(/^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
+    return m ? { frontmatter: m[1], contentStart: m[0].length } : { frontmatter: null, contentStart: 0 };
+}
+
+export function parseUpgradeParams(params: { url?: string; mode?: string; target?: string }):
+    { url: string; source: "youtube" | "podcast"; id: string; target: string } | { reason: string } {
+    const url = params.url?.trim() ?? "";
+    let parsed: URL;
+    try {
+        parsed = new URL(url);
+    } catch {
+        return { reason: "Enter a valid HTTP or HTTPS media URL." };
+    }
+    if (!/^https?:\/\//i.test(url) || parsed.username || parsed.password) {
+        return { reason: "Enter a valid HTTP or HTTPS media URL." };
+    }
+
+    const { hostname, pathname, searchParams } = parsed;
+    const source = hostname === "podcasts.apple.com" ? "podcast" : "youtube";
+    let id: string | null = null;
+    if (source === "podcast" && /^(?:\/[^/]+)?\/podcast\/(?:[^/]+\/)?id\d+\/?$/.test(pathname)) {
+        id = searchParams.get("i");
+    } else if (hostname === "youtu.be") {
+        id = pathname.match(/^\/([\w-]{11})\/?$/)?.[1] ?? null;
+    } else if (hostname === "youtube.com" || hostname.endsWith(".youtube.com")) {
+        id = pathname === "/watch" ? searchParams.get("v")
+            : pathname.match(/^\/(?:shorts|live|embed)\/([\w-]{11})\/?$/)?.[1] ?? null;
+    }
+    if (!id || !(source === "podcast" ? /^\d+$/ : /^[\w-]{11}$/).test(id)) {
+        return { reason: "Enter a single YouTube video or Apple Podcasts episode URL." };
+    }
+    if (params.mode !== "transcript") return { reason: "Upgrade links require mode=transcript." };
+
+    const target = params.target ?? "";
+    if (!/\.md$/i.test(target) || /[\\\x00-\x1f\x7f]|^[a-z][a-z0-9+.-]*:/i.test(target)
+        || target.split("/").some((part) => !part || part === "." || part === "..")) {
+        return { reason: "The upgrade target must be a vault-relative .md path without traversal." };
+    }
+    const mediaPath = source === "podcast" ? pathname : "/watch";
+    const mediaHost = source === "podcast" ? hostname : "www.youtube.com";
+    const idParam = source === "podcast" ? "i" : "v";
+    return { url: `${parsed.protocol}//${mediaHost}${mediaPath}?${idParam}=${id}`, source, id, target };
 }
 
 const ID_KEYS = ["youtube_id", "apple_episode_id", "episode_guid"];

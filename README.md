@@ -365,6 +365,12 @@ The backend strips `ANTHROPIC_*` variables from the CLI's environment (so `ANTHR
 
 Queued notes are saved automatically; click a completed item in the sidebar to open its note. Long cleaned transcripts are split into chunks. Antigravity uses conservative 12,000-character source segments in every output mode because its subscription CLI does not publish a dependable context limit; a failed segment fails the import before any note or resource stub is written. Summary-only imports can still use one request for shorter transcripts. Videos over ~90 minutes can remain subject to YouTube rate limits or transcript availability. Podcasts of any length work, but whisper transcription scales linearly with duration (~3–5 min per hour on M-series).
 
+### Add a transcript to an existing note
+
+Paste the same YouTube video or Apple Podcasts episode URL and click **Add to queue**. If the duplicate warning finds a matching note without a transcript, click **Upgrade with transcript**. **Take me there** opens the existing note, and **Import anyway** queues a separate note.
+
+An Auteur Connect upgrade link opens the same dialog with the URL, Transcript mode, and the target note filled in. Click **Upgrade with transcript** to add it to the queue. The upgrade saves the transcript at the note's existing path and preserves its summaries and resources. If the note changes after the dialog reads it, reopen the dialog and review the target before queuing a new upgrade. [Auteur Connect integration contract](docs/auteur-connect-contract.md)
+
 ### Batch import (channels, playlists, podcast shows)
 
 1. Paste a channel (`youtube.com/@name`), playlist (`youtube.com/playlist?list=…`) or Apple Podcasts show URL (no `?i=`) — the badge shows **Channel / Playlist** or **Podcast show**

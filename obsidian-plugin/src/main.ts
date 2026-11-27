@@ -1,8 +1,18 @@
-import { FileSystemAdapter, Plugin, TFile, addIcon, normalizePath } from "obsidian";
+import { FileSystemAdapter, Plugin, TFile, addIcon, normalizePath, parseYaml } from "obsidian";
+import { createHash } from "crypto";
 import type { SSEResource, SSESource } from "./sse-handler";
 import { YTObsidianSettings, DEFAULT_SETTINGS, YTObsidianSettingTab, FolderKey } from "./settings";
 import { YouTubeImportModal } from "./import-modal";
 import { QueueView, QUEUE_VIEW_TYPE } from "./queue-view";
+import { extractAppleEpisodeId, extractVideoId, noteHasTranscript, parseUpgradeParams, splitFrontmatter } from "./url-utils";
+
+export interface UpgradeTarget {
+    path: string;
+    url: string;
+    source: "youtube" | "podcast";
+    sha256: string;
+    hasTranscript: boolean;
+}
 
 // Where the backend's batch queue writes notes (absolute paths) and which folders
 // count for duplicate detection (vault-relative for metadataCache, absolute for the backend).
@@ -23,6 +33,7 @@ const RIBBON_ICON_SVG =
 
 export default class YTObsidianPlugin extends Plugin {
     settings: YTObsidianSettings;
+    readonly api = { version: 1, transcriptUpgrade: true } as const;
 
     async onload() {
         await this.loadSettings();
@@ -31,6 +42,18 @@ export default class YTObsidianPlugin extends Plugin {
             id: "import-media",
             name: "Import Media (YouTube, Podcast or Web Article) as Note",
             callback: () => new YouTubeImportModal(this.app, this).open(),
+        });
+
+        this.registerObsidianProtocolHandler("media-to-obsidian-import", async (params) => {
+            const url = params.url?.trim() ?? "";
+            let upgrade: UpgradeTarget | undefined;
+            let reason: string | undefined;
+            try {
+                upgrade = await this.readUpgradeTarget(url, params.target, params.mode);
+            } catch (error) {
+                reason = error instanceof Error ? error.message : "Could not validate the upgrade note.";
+            }
+            new YouTubeImportModal(this.app, this, { url, upgrade, reason }).open();
         });
 
         addIcon(RIBBON_ICON_ID, RIBBON_ICON_SVG);
@@ -117,6 +140,35 @@ export default class YTObsidianPlugin extends Plugin {
 
     folderForSource(source: SSESource): string {
         return this.resolveFolder(source === "podcast" ? "podcastFolder" : source === "web" ? "articleFolder" : "youtubeFolder");
+    }
+
+    async readUpgradeTarget(url: string, path: string, mode: string): Promise<UpgradeTarget> {
+        const params = parseUpgradeParams({ url, mode, target: path });
+        if ("reason" in params) throw new Error(params.reason);
+
+        const folder = this.folderForSource(params.source);
+        if (!params.target.startsWith(`${folder}/`)) {
+            throw new Error(`The upgrade note must be in the ${folder} folder.`);
+        }
+        const file = this.app.vault.getAbstractFileByPath(params.target);
+        if (!(file instanceof TFile)) throw new Error(`Upgrade note not found: ${params.target}`);
+
+        const bytes = await this.app.vault.readBinary(file);
+        const content = new TextDecoder().decode(bytes);
+        const frontmatter = splitFrontmatter(content);
+        const metadata = frontmatter.frontmatter !== null ? parseYaml(frontmatter.frontmatter) : null;
+        const podcast = params.source === "podcast";
+        const id = metadata?.[podcast ? "apple_episode_id" : "youtube_id"];
+        const legacyId = typeof metadata?.url === "string"
+            ? (podcast ? extractAppleEpisodeId : extractVideoId)(metadata.url) : null;
+        if (String(id ?? "") !== params.id && legacyId !== params.id) {
+            throw new Error("The upgrade note belongs to a different video or episode.");
+        }
+        return {
+            path: params.target, url: params.url, source: params.source,
+            sha256: createHash("sha256").update(Buffer.from(bytes)).digest("hex"),
+            hasTranscript: noteHasTranscript(content.slice(frontmatter.contentStart)),
+        };
     }
 
     // Shared by all sources so the same tool/product gets a single stub.

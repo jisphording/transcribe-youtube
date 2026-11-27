@@ -1,11 +1,20 @@
-import { App, Modal, Notice } from "obsidian";
+import { App, Modal, Notice, TFile } from "obsidian";
 import type YTObsidianPlugin from "./main";
+import type { UpgradeTarget } from "./main";
 import { detectSource, detectCollection, extractVideoId, extractAppleEpisodeId, cleanWebUrl, findExistingNote, MediaSource, CollectionSource } from "./url-utils";
 import { processSSEStream, ManualPasteRequiredError } from "./sse-handler";
 import { BatchPanel } from "./batch-panel";
 import { enqueueItem, BatchOptions } from "./batch-api";
 
 import { MODEL_HAIKU, MODEL_SONNET, MODEL_OPUS, CLAUDE_MODELS, OPENROUTER_MODELS, DEFAULT_OPENROUTER_MODEL, ANTIGRAVITY_MODELS, DEFAULT_ANTIGRAVITY_MODEL, CLAUDE_CLI_MODELS, DEFAULT_CLAUDE_CLI_MODEL, CLAUDE_CLI_HAIKU, CLAUDE_CLI_SONNET, CLAUDE_CLI_OPUS, isSubscriptionModel } from "./llm-models";
+
+interface UpgradePrefill {
+    url: string;
+    upgrade?: UpgradeTarget;
+    reason?: string;
+}
+
+const UPGRADE_BUTTON_TEXT = "Upgrade with transcript";
 
 export class YouTubeImportModal extends Modal {
     plugin: YTObsidianPlugin;
@@ -39,7 +48,7 @@ export class YouTubeImportModal extends Modal {
     detectedCollection: CollectionSource = null;
     batchPanel: BatchPanel;
 
-    constructor(app: App, plugin: YTObsidianPlugin) {
+    constructor(app: App, plugin: YTObsidianPlugin, private prefill?: UpgradePrefill) {
         super(app);
         this.plugin = plugin;
     }
@@ -75,14 +84,20 @@ export class YouTubeImportModal extends Modal {
         });
         this.urlInput.style.width = "100%";
         this.urlInput.style.marginTop = "4px";
+        this.urlInput.value = this.prefill?.url ?? "";
 
         this.urlInput.addEventListener("keydown", (e) => {
-            if (e.key !== "Enter") return;
+            if (e.key !== "Enter" || this.prefill || !this.importBtn.isConnected) return;
             if (this.detectedCollection) this.batchPanel.runPreview();
             else this.startImport();
         });
         this.urlInput.addEventListener("input", () => {
+            if (this.prefill?.upgrade) this.extractResourcesCheckbox.checked = true;
+            if (this.prefill || !this.importBtn.isConnected) this.setStatus("", "info");
+            this.prefill = undefined;
             this.skipDuplicateCheck = false;
+            this.btnRow.replaceChildren(this.cancelBtn, this.importBtn);
+            this.setInputsDisabled(false);
             this.refreshSourceUI();
         });
 
@@ -234,11 +249,16 @@ export class YouTubeImportModal extends Modal {
             this.plugin.saveSettings();
         });
         this.localRefreshBtn = this.localModelWrapper.createEl("button", {
-            text: "↻",
-            attr: { "aria-label": "Refresh local models (after switching the model in MLX Core)" },
+            text: this.prefill ? "Load local models" : "↻",
+            attr: { "aria-label": "Load or refresh local models" },
         });
         this.localRefreshBtn.addEventListener("click", () => this.loadLocalModels());
-        this.loadLocalModels();
+        if (this.prefill) {
+            this.localModelSelect.hidden = true;
+            this.localModelWrapper.style.display = "flex";
+        } else {
+            this.loadLocalModels();
+        }
 
         // Extract resources toggle
         const resourcesWrapper = contentEl.createDiv({ cls: "yt-obsidian-resources-wrapper" });
@@ -249,7 +269,7 @@ export class YouTubeImportModal extends Modal {
 
         this.extractResourcesCheckbox = resourcesWrapper.createEl("input", { type: "checkbox" });
         this.extractResourcesCheckbox.id = "yt-extract-resources";
-        this.extractResourcesCheckbox.checked = true;
+        this.extractResourcesCheckbox.checked = !this.prefill?.upgrade;
 
         const resourcesLabel = resourcesWrapper.createEl("label", {
             text: "Extract mentioned products, tools & services",
@@ -376,9 +396,15 @@ export class YouTubeImportModal extends Modal {
             text: "Import",
             cls: "mod-cta",
         });
-        this.importBtn.addEventListener("click", () => this.startImport());
+        this.importBtn.addEventListener("click", () => this.startImport(false, this.prefill?.upgrade));
 
         this.refreshSourceUI();
+        this.setInputsDisabled(false);
+        if (this.prefill?.upgrade) {
+            this.setStatus(`Upgrade note: ${this.prefill.upgrade.path}`, "info");
+        } else if (this.prefill?.reason) {
+            this.setStatus(this.prefill.reason, "warning");
+        }
         setTimeout(() => this.urlInput.focus(), 50);
     }
 
@@ -406,8 +432,9 @@ export class YouTubeImportModal extends Modal {
 
     refreshSourceUI() {
         if (this.manualPasteWrapper && this.isManualPasteActive()) this.hideManualPaste();
-        this.detectedSource = detectSource(this.urlInput.value);
-        this.detectedCollection = detectCollection(this.urlInput.value);
+        const upgrade = this.prefill?.upgrade;
+        this.detectedSource = upgrade?.source ?? detectSource(this.urlInput.value);
+        this.detectedCollection = upgrade ? null : detectCollection(this.urlInput.value);
         this.batchPanel.reset();
         this.batchPanel.show(this.detectedCollection !== null);
         this.importBtn.style.display = this.detectedCollection ? "none" : "";
@@ -437,85 +464,87 @@ export class YouTubeImportModal extends Modal {
             this.sourceBadgeEl.style.display = "none";
             this.podcastOptionsWrapper.style.display = "none";
         }
-        this.importBtn.setText(this.detectedSource === "web" ? "Import" : "Add to queue");
+        this.importBtn.setText(this.prefill?.upgrade ? UPGRADE_BUTTON_TEXT
+            : this.detectedSource === "web" ? "Import" : "Add to queue");
         // Articles have no transcript — the default mode is a plain summary.
         this.modeToggleBtns[0].setText(this.detectedSource === "web" ? "Summary" : "Transcript");
     }
 
-    async startImport() {
-        const url = this.urlInput.value.trim();
+    private showDuplicate(existing: TFile, upgrade?: UpgradeTarget) {
+        const action = upgrade ? "Choose Upgrade with transcript to update it or Import anyway to create another note."
+            : "Choose Import anyway to create another note.";
+        this.setStatus(`⚠️ Already imported as "${existing.path}". ${action}`, "warning");
+        this.btnRow.replaceChildren(this.cancelBtn);
+        const goBtn = this.btnRow.createEl("button", { text: "Take me there", cls: upgrade ? "" : "mod-cta" });
+        goBtn.addEventListener("click", async () => {
+            await this.app.workspace.openLinkText(existing.path, "", false);
+            this.close();
+        });
+        const importAgainBtn = this.btnRow.createEl("button", { text: "Import anyway" });
+        importAgainBtn.addEventListener("click", () => this.startImport(true));
+        if (upgrade) {
+            const upgradeBtn = this.btnRow.createEl("button", { text: UPGRADE_BUTTON_TEXT, cls: "mod-cta" });
+            upgradeBtn.addEventListener("click", () => this.startImport(false, upgrade));
+        }
+    }
+
+    async startImport(allowDuplicate = false, upgrade?: UpgradeTarget) {
+        if (this.importBtn.disabled) return;
+        const url = upgrade?.url ?? this.urlInput.value.trim();
         if (!url) {
             this.setStatus("⚠️ Please enter a URL.", "warning");
             return;
         }
 
-        const source = detectSource(url);
+        const source = upgrade?.source ?? detectSource(url);
         if (source === null) {
             this.setStatus("⚠️ That doesn't look like a valid URL (it must start with http:// or https://).", "warning");
             return;
         }
 
-        if (!this.skipDuplicateCheck) {
-            const marker =
-                source === "youtube" ? extractVideoId(url)
-                : source === "podcast" ? extractAppleEpisodeId(url)
-                : `source: "${cleanWebUrl(url)}"`;
-            if (marker) {
-                const folder = this.plugin.folderForSource(source);
-                const existing = await findExistingNote(this.app, folder, marker);
+        this.setInputsDisabled(true);
+        let finished = false;
+        try {
+            if (!upgrade && !allowDuplicate && !this.skipDuplicateCheck) {
+                const marker = source === "youtube" ? extractVideoId(url)
+                    : source === "podcast" ? extractAppleEpisodeId(url) : `source: "${cleanWebUrl(url)}"`;
+                const existing = marker && await findExistingNote(this.app, this.plugin.folderForSource(source), marker);
                 if (existing) {
-                    this.setStatus(
-                        `⚠️ Already imported as "${existing.path}". Choose Import anyway to create another note.`,
-                        "warning"
-                    );
-                    this.skipDuplicateCheck = true;
-                    this.btnRow.empty();
-                    const cancelBtn2 = this.btnRow.createEl("button", { text: "Cancel" });
-                    cancelBtn2.addEventListener("click", () => this.close());
-                    const goBtn = this.btnRow.createEl("button", { text: "Take me there", cls: "mod-cta" });
-                    goBtn.addEventListener("click", async () => {
-                        await this.app.workspace.openLinkText(existing.path, "", false);
-                        this.close();
-                    });
-                    const importAgainBtn = this.btnRow.createEl("button", { text: "Import anyway" });
-                    importAgainBtn.addEventListener("click", () => {
-                        this.btnRow.empty();
-                        this.btnRow.appendChild(this.cancelBtn);
-                        this.btnRow.appendChild(this.importBtn);
-                        this.startImport();
-                    });
+                    const target = source === "web" ? undefined
+                        : await this.plugin.readUpgradeTarget(url, existing.path, "transcript").catch((err) => {
+                            console.warn("Media to Obsidian: upgrade not offered for", existing.path, err);
+                            return undefined;
+                        });
+                    this.showDuplicate(existing, target?.hasTranscript === false ? target : undefined);
                     return;
                 }
             }
-        }
-        const allowDuplicate = this.skipDuplicateCheck;
-        this.skipDuplicateCheck = false;
 
-        if (this.importMode === "focus_topic" && !this.focusTopicInput.value.trim()) {
-            this.setStatus("⚠️ Please enter a focus instruction.", "warning");
-            return;
-        }
+            if (!upgrade && this.importMode === "focus_topic" && !this.focusTopicInput.value.trim()) {
+                this.setStatus("⚠️ Please enter a focus instruction.", "warning");
+                return;
+            }
+            const manualText = source === "web" && this.isManualPasteActive() ? this.manualTextInput.value.trim() : "";
+            if (source === "web" && this.isManualPasteActive() && !manualText) {
+                this.setStatus("⚠️ Paste the page text first.", "warning");
+                return;
+            }
 
-        const manualText = source === "web" && this.isManualPasteActive() ? this.manualTextInput.value.trim() : "";
-        if (source === "web" && this.isManualPasteActive() && !manualText) {
-            this.setStatus("⚠️ Paste the page text first.", "warning");
-            return;
-        }
-
-        this.setInputsDisabled(true);
-        this.setStatus("⏳ Connecting to backend…", "info");
-
-        try {
+            this.skipDuplicateCheck = false;
+            this.setStatus("⏳ Connecting to backend…", "info");
             const apiUrl = this.plugin.settings.apiUrl.replace(/\/$/, "");
             if (source === "youtube" || source === "podcast") {
                 const targets = this.plugin.batchTargets();
                 if (!targets) throw new Error("Queued imports need the desktop app and a vault accessible to the backend.");
                 await enqueueItem(apiUrl, {
-                    url, options: this.collectOptions(source),
+                    url, options: this.collectOptions(source, !!upgrade),
                     vault_root: targets.vaultRoot, folders: targets.folders,
                     scan_roots: targets.scanRoots, allow_duplicate: allowDuplicate,
+                    ...(upgrade && { upgrade_note: upgrade.path, upgrade_sha256: upgrade.sha256 }),
                 });
-                new Notice("Added to import queue. It will start automatically when the worker is ready.");
+                new Notice(upgrade ? "Transcript upgrade added to the import queue."
+                    : "Added to import queue. It will start automatically when the worker is ready.");
+                finished = true;
                 this.close();
                 await this.plugin.activateQueueView();
                 return;
@@ -561,6 +590,7 @@ export class YouTubeImportModal extends Modal {
             this.btnRow.empty();
             const closeBtn = this.btnRow.createEl("button", { text: "Ok", cls: "mod-cta" });
             closeBtn.addEventListener("click", () => this.close());
+            finished = true;
         } catch (error) {
             if (error instanceof ManualPasteRequiredError) {
                 this.showManualPaste(error.message);
@@ -572,7 +602,8 @@ export class YouTubeImportModal extends Modal {
                 this.setDetail("");
             }
             this.progressWrapper.style.display = "none";
-            this.setInputsDisabled(false);
+        } finally {
+            if (!finished) this.setInputsDisabled(false);
         }
     }
 
@@ -601,17 +632,21 @@ export class YouTubeImportModal extends Modal {
         }
         const usable = models.some((m) => m.id === wanted && (m.status === "loaded" || m.status === "unloaded"));
         this.localModelSelect.value = usable ? wanted : "";
-        this.modelSelect.disabled = !!this.localModelSelect.value;
-        this.localModelWrapper.style.display = models.length ? "flex" : "none";
+        this.modelSelect.disabled = !!this.importBtn?.disabled || !!this.localModelSelect.value;
+        this.localModelSelect.hidden = models.length === 0;
+        this.localRefreshBtn.setText(models.length ? "↻" : "Load local models");
+        this.localModelWrapper.style.display = models.length || this.prefill ? "flex" : "none";
     }
 
     /** Output options shared by single imports and batches (a batch snapshots them). */
-    collectOptions(source: MediaSource | CollectionSource): BatchOptions {
+    collectOptions(source: MediaSource | CollectionSource, upgrade = false): BatchOptions {
         const opts: BatchOptions = {};
         if (source === "podcast") {
             opts.whisper_language = this.whisperLanguageInput.value.trim() || "auto";
         }
-        if (this.importMode === "extended_summary") {
+        if (upgrade) {
+            opts.include_transcript = true;
+        } else if (this.importMode === "extended_summary") {
             opts.extended_summary = true;
             opts.include_transcript = false;
         } else if (this.importMode === "focus_topic") {
@@ -625,7 +660,7 @@ export class YouTubeImportModal extends Modal {
         const selected = this.localModelSelect.value || this.modelSelect.value;
         opts.model = selected;
         opts.extended_model = selected;
-        if (this.extractResourcesCheckbox.checked) {
+        if (!upgrade && this.extractResourcesCheckbox.checked) {
             opts.extract_resources = true;
         }
         return opts;
@@ -634,15 +669,18 @@ export class YouTubeImportModal extends Modal {
     setInputsDisabled(disabled: boolean) {
         this.importBtn.disabled = disabled;
         this.urlInput.disabled = disabled;
-        this.modeToggleBtns.forEach((b) => (b.disabled = disabled));
+        this.modeToggleBtns.forEach((b) => (b.disabled = disabled || !!this.prefill?.upgrade));
         this.modelSelect.disabled = disabled || !!this.localModelSelect.value;
         this.localModelSelect.disabled = disabled;
         this.localRefreshBtn.disabled = disabled;
-        this.extractResourcesCheckbox.disabled = disabled;
+        this.extractResourcesCheckbox.disabled = disabled || !!this.prefill?.upgrade;
         this.focusTopicInput.disabled = disabled;
         this.focusIncludeExtendedCheckbox.disabled = disabled;
         this.whisperLanguageInput.disabled = disabled;
         this.manualTextInput.disabled = disabled;
+        this.btnRow.querySelectorAll("button").forEach((btn) => {
+            if (btn !== this.cancelBtn) btn.disabled = disabled;
+        });
     }
 
     setStatus(msg: string, type: "info" | "success" | "warning" | "error") {
