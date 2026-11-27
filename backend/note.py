@@ -198,6 +198,14 @@ def _build_web_note(
     return filename, note
 
 
+def transcript_section(transcript_md: str, source_label: str = "") -> str:
+    """The `## Transcript` section exactly as the YouTube/podcast layout renders it ("" when empty)."""
+    if not transcript_md.strip():
+        return ""
+    heading = "## Transcript" + (f" *(via {source_label})*" if source_label else "")
+    return heading + "\n\n" + _demote_headings(transcript_md.strip()) + "\n"
+
+
 def build_obsidian_note(
     metadata: dict,
     summary: str,
@@ -280,16 +288,7 @@ def build_obsidian_note(
             + "\n\n---\n\n"
         )
 
-    transcript_heading = "## Transcript"
-    if transcript_source_label:
-        transcript_heading += f" *(via {transcript_source_label})*"
-    transcript_section = ""
-    if include_transcript and transcript_md.strip():
-        transcript_section = (
-            transcript_heading + "\n\n"
-            + _demote_headings(transcript_md.strip())
-            + "\n"
-        )
+    transcript = transcript_section(transcript_md, transcript_source_label) if include_transcript else ""
 
     header_quote = (
         f"> **{view['source_label']}:** [{view['source_name']}]({view['source_url']})  \n"
@@ -311,7 +310,7 @@ def build_obsidian_note(
         + "\n\n---\n\n"
         + focused_summary_section
         + extended_summary_section
-        + transcript_section
+        + transcript
         + ("\n\n---\n\n" + resources_section + "\n" if resources_section else "")
     )
 

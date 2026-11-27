@@ -62,3 +62,5 @@ class QueueItemRequest(BaseModel):
     folders: BatchFolders
     scan_roots: list[str]
     allow_duplicate: bool = False
+    upgrade_note: str | None = None     # existing note (absolute or vault-relative) to merge a transcript into
+    upgrade_sha256: str | None = None   # hash of that note when the upgrade was requested

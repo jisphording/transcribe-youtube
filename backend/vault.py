@@ -4,6 +4,8 @@ The plugin sends the absolute vault path and the resolved folders with each batc
 Obsidian's file watcher picks the new files up. Independent: only `main.py` uses it.
 """
 
+import hashlib
+import json
 import os
 import re
 import tempfile
@@ -19,6 +21,10 @@ class VaultPathError(ValueError):
     pass
 
 
+class NoteChangedError(RuntimeError):
+    pass
+
+
 def validate_paths(vault_root: str, folders: list[str]) -> None:
     """Every folder must resolve inside the vault, and the vault must exist."""
     root = Path(vault_root).resolve()
@@ -30,6 +36,17 @@ def validate_paths(vault_root: str, folders: list[str]) -> None:
             raise VaultPathError(f"Folder is outside the vault: {folder}")
 
 
+def _write_atomic(path: Path, content: str) -> None:
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".md")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
 def write_note(folder: str, filename: str, content: str) -> str:
     """Atomic write (temp file + os.replace) so Obsidian never indexes a half-written note.
     On a name collision, append -<ms timestamp> like the plugin does. Returns the path."""
@@ -39,14 +56,7 @@ def write_note(folder: str, filename: str, content: str) -> str:
     path = target_dir / name
     if path.exists():
         path = target_dir / f"{path.stem}-{int(time.time() * 1000)}.md"
-    fd, tmp = tempfile.mkstemp(dir=target_dir, prefix=".tmp-", suffix=".md")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(content)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    _write_atomic(path, content)
     return str(path)
 
 
@@ -129,3 +139,104 @@ def scan_ids(roots: list[str]) -> set[str]:
         for path in base.rglob("*.md"):
             ids |= ids_from_frontmatter(_frontmatter(path))
     return ids
+
+
+def note_ids(path: str) -> set[str]:
+    return ids_from_frontmatter(_frontmatter(Path(path)))
+
+
+def file_sha256(path: str) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def validate_upgrade_target(vault_root: str, folder: str, note: str, external_id: str) -> str:
+    """Resolve an existing note (absolute or vault-relative) inside `folder` whose ids include
+    `external_id`. Returns the resolved absolute path."""
+    root = Path(vault_root).resolve()
+    base = Path(folder).resolve()
+    path = (root / note).resolve()
+    if root not in path.parents or base not in path.parents:
+        raise VaultPathError(f"Note is outside the {base.name} folder: {note}")
+    if path.suffix.lower() != ".md" or not path.is_file():
+        raise VaultPathError(f"Note not found: {note}")
+    if external_id not in note_ids(str(path)):
+        raise VaultPathError("The note belongs to a different video or episode.")
+    return str(path)
+
+
+# Exactly the heading `note.transcript_section()` writes — not "## Transcript overview"
+_TRANSCRIPT_HEADING = re.compile(r"##[ \t]+Transcript(?:[ \t]+\*\(via [^\n]+\)\*)?[ \t]*\r?")
+_RESOURCES_HEADING = re.compile(r"## Mentioned Resources\b.*")
+_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
+_SECTION_HEADING = re.compile(r"#{1,2}[ \t]")
+
+
+def _section_heads(body: str) -> list[tuple[int, str]]:
+    """(offset, line) of every `#` / `##` heading outside fenced code blocks — the section boundaries."""
+    heads, fence, pos = [], "", 0
+    for line in body.split("\n"):
+        m = _FENCE.match(line)
+        if fence:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line[m.end():].strip():
+                fence = ""
+        elif m and not (m.group(1)[0] == "`" and "`" in line[m.end():]):
+            fence = m.group(1)
+        elif _SECTION_HEADING.match(line):
+            heads.append((pos, line))
+        pos += len(line) + 1
+    return heads
+
+
+def _merge_body(body: str, section: str) -> str:
+    section = section.rstrip()
+    heads = _section_heads(body)
+    idx = next((i for i, (_, line) in enumerate(heads) if _TRANSCRIPT_HEADING.fullmatch(line)), None)
+    if idx is not None:
+        start = heads[idx][0]
+        if idx + 1 == len(heads):
+            return body[:start] + section + "\n"
+        nxt = heads[idx + 1][0]
+        # Keep the separator that stood between the old transcript and the next section
+        tail = "\n\n---\n\n" if re.search(r"\n---[ \t]*\s*$", body[start:nxt]) else "\n\n"
+        return body[:start] + section + tail + body[nxt:]
+    h2s = [h for h in heads if h[1].startswith("##")]
+    if h2s and _RESOURCES_HEADING.fullmatch(h2s[-1][1]):
+        res = h2s[-1][0]
+        sep = re.search(r"^---[ \t]*\n\s*\Z", body[:res], re.M)
+        if sep:
+            return body[:sep.start()].rstrip("\n") + "\n\n" + section + "\n\n" + body[sep.start():]
+        return body[:res] + section + "\n\n---\n\n" + body[res:]
+    head = body.rstrip()
+    if not head.endswith("\n---"):
+        head += "\n\n---"
+    return head + "\n\n" + section + "\n"
+
+
+def _update_frontmatter(fm: str, updates: dict[str, str | bool]) -> str:
+    lines = fm.split("\n")
+    for key, value in updates.items():
+        line = f"{key}: {json.dumps(value, ensure_ascii=False)}"
+        for i, existing in enumerate(lines):
+            if re.match(rf"{re.escape(key)}:(\s|$)", existing):
+                lines[i] = line
+                break
+        else:
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def merge_transcript(path: str, section: str, fm_updates: dict[str, str | bool], expected_sha256: str) -> str:
+    """Replace or insert the transcript section of an existing note in place. Only the given
+    frontmatter keys change. Raises NoteChangedError if the note no longer has the expected hash."""
+    target = Path(path)
+    raw = target.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != expected_sha256:
+        raise NoteChangedError("The note was edited after the upgrade was queued; queue it again.")
+    text = raw.decode("utf-8")
+    m = re.match(r"---\n(.*?)\n---[ \t]*(\n|\Z)", text, re.S)
+    if not m:
+        raise NoteChangedError("The note has no frontmatter.")
+    fm = _update_frontmatter(m.group(1), fm_updates)
+    body = _merge_body(text[m.end():], section)
+    _write_atomic(target, f"---\n{fm}\n---\n" + body)
+    return str(target)

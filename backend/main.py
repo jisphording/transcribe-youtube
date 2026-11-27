@@ -20,7 +20,7 @@ from podcast import parse_apple_url, is_apple_podcast_url, resolve_episode, reso
 from web import is_web_url, fetch_article, pasted_article, trim_to_body, set_word_count, WebFetchError, MAX_TEXT_CHARS
 import whisper as whisper_mod
 from whisper import transcribe_url as whisper_transcribe, WhisperUnavailableError, DEFAULT_SERVER_URL
-from note import build_obsidian_note
+from note import build_obsidian_note, transcript_section
 from claude import stream_claude, parse_claude_response, resolve_model, DEFAULT_MODEL, DEFAULT_EXTENDED_MODEL, HAIKU, SONNET, OPUS, FABLE
 import openrouter
 import local_llm
@@ -1248,10 +1248,11 @@ Please process this transcript according to the instructions."""
         import_settings=import_settings,
     )
 
+    extras = {} if source == "web" else {"transcript_md": transcript_md, "transcript_label": transcript_source_label}
     yield _sse_event(
         "done", "Done!",
         filename=filename, content=note_content, metadata=metadata,
-        resources=resources, source=source,
+        resources=resources, source=source, **extras,
     )
 
 
@@ -1384,6 +1385,12 @@ async def batch_create(req: BatchRequest):
     }
 
 
+UPGRADE_OPTIONS = {
+    "extended_summary": False, "focus_topic": None, "focus_include_extended": False,
+    "include_transcript": True, "extract_resources": False,
+}
+
+
 @app.post("/queue")
 async def queue_single(req: QueueItemRequest):
     """Enqueue immediately; metadata and transcription happen in the worker."""
@@ -1395,10 +1402,19 @@ async def queue_single(req: QueueItemRequest):
         external_id = extract_video_id(req.url) if source == "youtube" else parse_apple_url(req.url)[1]
         if not external_id:
             raise ValueError("Could not identify the video or episode from this URL.")
+        upgrade = vault.validate_upgrade_target(
+            req.vault_root, getattr(req.folders, source), req.upgrade_note, external_id,
+        ) if req.upgrade_note else None
     except ValueError as e:
         raise HTTPException(400, str(e))
     options = req.options.model_dump()
     options["allow_duplicate"] = req.allow_duplicate
+    if upgrade:
+        digest = vault.file_sha256(upgrade)
+        if req.upgrade_sha256 and req.upgrade_sha256 != digest:
+            raise HTTPException(409, "The note changed since it was opened; try again.")
+        # Transcript mode only: the note keeps its summaries and resources
+        options.update(UPGRADE_OPTIONS, upgrade_note=upgrade, upgrade_sha256=req.upgrade_sha256 or digest)
     options["skip_live"] = False  # a pasted video is imported even if it was a (finished) livestream
     batch_id = batch_queue.create_batch(
         source, req.url, req.url, options,
@@ -1499,10 +1515,17 @@ def _process_batch_item(item: dict, batch: dict) -> dict:
     options = dict(batch["options"])
     allow_duplicate = options.pop("allow_duplicate", False)
     skip_live = options.pop("skip_live", True)
-    if not allow_duplicate and ids & vault.scan_ids(cfg["scan_roots"]):
+    upgrade_note = options.pop("upgrade_note", None)
+    upgrade_sha256 = options.pop("upgrade_sha256", None)
+    source = item["source"]
+    if upgrade_note:
+        try:
+            vault.validate_upgrade_target(cfg["vault_root"], cfg["folders"][source], upgrade_note, item["external_id"])
+        except ValueError as e:
+            return {"state": "failed", "error": str(e), "network": False}
+    elif not allow_duplicate and ids & vault.scan_ids(cfg["scan_roots"]):
         return {"state": "duplicate", "error": "Already in the vault.", "network": False}
 
-    source = item["source"]
     request = TranscriptRequest(
         url=item["url"],
         **options,
@@ -1519,6 +1542,18 @@ def _process_batch_item(item: dict, batch: dict) -> dict:
         return result
 
     done = result.pop("done")
+    if upgrade_note:
+        section = transcript_section(done.get("transcript_md") or "", done.get("transcript_label") or "")
+        if not section:
+            return {**result, "state": "failed", "error": "No transcript was produced; the note was left unchanged."}
+        try:
+            result["note_path"] = vault.merge_transcript(upgrade_note, section, {
+                "import_include_transcript": True,
+                "transcript_upgraded": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            }, upgrade_sha256)
+        except (vault.NoteChangedError, OSError) as e:
+            return {**result, "state": "failed", "error": str(e)}
+        return result
     folders = cfg["folders"]
     result["note_path"] = vault.write_note(folders[source], done["filename"], done["content"])
     names = [r.get("name", "") for r in done.get("resources") or []]
