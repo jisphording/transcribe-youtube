@@ -1331,7 +1331,7 @@ async def batch_create(req: BatchRequest):
     except Exception as e:
         raise HTTPException(502, f"Could not list {'videos' if source == 'youtube' else 'episodes'}: {e}")
 
-    known = set(req.known_ids) | await asyncio.to_thread(vault.scan_ids, req.scan_roots)
+    known = set(req.known_ids) | await asyncio.to_thread(vault.scan_ids, req.scan_roots, [req.folders.resources])
     model, _ = _batch_model(req.options)
     new_items, skipped_duplicates = [], 0
     for it in listing["items"]:
@@ -1522,7 +1522,7 @@ def _process_batch_item(item: dict, batch: dict) -> dict:
             vault.validate_upgrade_target(cfg["vault_root"], cfg["folders"][source], upgrade_note, item["external_id"])
         except ValueError as e:
             return {"state": "failed", "error": str(e), "network": False}
-    elif not allow_duplicate and ids & vault.scan_ids(cfg["scan_roots"]):
+    elif not allow_duplicate and ids & vault.scan_ids(cfg["scan_roots"], [cfg["folders"]["resources"]]):
         return {"state": "duplicate", "error": "Already in the vault.", "network": False}
 
     request = TranscriptRequest(

@@ -129,16 +129,37 @@ def ids_from_frontmatter(fm: str) -> set[str]:
     return ids
 
 
-def scan_ids(roots: list[str]) -> set[str]:
-    """Known video / episode ids of all notes below the given folders (YAML head only)."""
+# path -> (mtime_ns, size, ids): repeated scans only stat unchanged notes (slow external drives)
+_id_cache: dict[str, tuple[int, int, frozenset[str]]] = {}
+
+
+def scan_ids(roots: list[str], exclude: list[str] | None = None) -> set[str]:
+    """Known video / episode ids of all notes below the given folders (YAML head only).
+    `exclude` folders (resource stubs, which carry no ids) are not walked."""
+    skip = {os.path.realpath(p) for p in exclude or []}
     ids: set[str] = set()
     for root in roots:
-        base = Path(root)
-        if not base.is_dir():
+        if not os.path.isdir(root) or os.path.realpath(root) in skip:
             continue
-        for path in base.rglob("*.md"):
-            ids |= ids_from_frontmatter(_frontmatter(path))
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if os.path.realpath(os.path.join(dirpath, d)) not in skip]
+            for name in filenames:
+                if name.lower().endswith(".md"):
+                    ids |= _cached_ids(os.path.join(dirpath, name))
     return ids
+
+
+def _cached_ids(path: str) -> frozenset[str]:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return frozenset()
+    hit = _id_cache.get(path)
+    if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+        return hit[2]
+    found = frozenset(ids_from_frontmatter(_frontmatter(Path(path))))
+    _id_cache[path] = (st.st_mtime_ns, st.st_size, found)
+    return found
 
 
 def note_ids(path: str) -> set[str]:

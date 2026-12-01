@@ -255,5 +255,21 @@ class UpgradeQueueTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.note.read_text(encoding="utf-8"), original)
 
 
+class ScanIdsTests(unittest.TestCase):
+    def test_skips_excluded_folder_and_refreshes_changed_notes(self):
+        with tempfile.TemporaryDirectory() as root:
+            yt = Path(root, "YouTube")
+            res = Path(root, "Mentioned_Resources")
+            yt.mkdir()
+            res.mkdir()
+            note_path = yt / "a.md"
+            note_path.write_text('---\nyoutube_id: "abcdefghijk"\n---\n')
+            (res / "stub.md").write_text('---\nyoutube_id: "zzzzzzzzzzz"\n---\n')
+            self.assertEqual(vault.scan_ids([root], [str(res)]), {"abcdefghijk"})
+            self.assertEqual(vault.scan_ids([root]), {"abcdefghijk", "zzzzzzzzzzz"})
+            note_path.write_text('---\nyoutube_id: "bbbbbbbbbbb"\n---\n\nlonger')
+            self.assertEqual(vault.scan_ids([root], [str(res)]), {"bbbbbbbbbbb"})
+
+
 if __name__ == "__main__":
     unittest.main()
