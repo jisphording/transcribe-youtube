@@ -21,7 +21,7 @@ class SummaryQualityTests(unittest.TestCase):
         claude_resolver.assert_not_called()
 
     def test_antigravity_selection_builds_note_with_prefixed_model_metadata(self):
-        model = 'antigravity:gemini-3.8-flash-medium'
+        model = 'antigravity:gemini-4-neon-medium'
         req = TranscriptRequest(url='url', model=model, extended_model=model, include_transcript=False)
         result = {'summary': 'A concise summary.', 'transcript': '', 'topics': ['test']}
         with patch.object(main, '_stream_llm', return_value=iter([done(result)])) as stream:
@@ -36,7 +36,7 @@ class SummaryQualityTests(unittest.TestCase):
         self.assertTrue(main._chunk_plan(main.SONNET, 'youtube', True, 150000, 0, 0, False)[0])
 
     def test_antigravity_uses_conservative_chunk_limit_in_all_modes(self):
-        model = 'antigravity:gemini-3.8-flash-medium'
+        model = 'antigravity:gemini-4-neon-medium'
         for extended in (False, True):
             chunked, size = main._chunk_plan(model, 'youtube', extended,
                                               main.antigravity.MAX_TRANSCRIPT_CHARS + 1, 0, 0, False)
@@ -73,7 +73,7 @@ class SummaryQualityTests(unittest.TestCase):
         self.assertIn('## Executive Summary', note)
 
     def test_approximate_extended_length_is_accepted_without_retry(self):
-        model = 'antigravity:gemini-3.8-flash-medium'
+        model = 'antigravity:gemini-4-neon-medium'
         for source_words, summary_words in ((2381, 1872), (100, 2), (100, 50)):
             with self.subTest(source_words=source_words, summary_words=summary_words):
                 result = done({'extended_summary': 'detail ' * summary_words})
@@ -123,7 +123,7 @@ class SummaryQualityTests(unittest.TestCase):
         self.assertEqual(next(e for e in events if e['stage'] == 'claude_done')['cost_usd'], 0.003)
 
     def test_long_antigravity_notes_only_keeps_final_segment_and_grounded_resources(self):
-        model = 'antigravity:gemini-3.8-flash-medium'
+        model = 'antigravity:gemini-4-neon-medium'
         chunks = ['First source ' * 100, 'I use Obsidian. Final source ' * 100 + 'LAST_SEGMENT_EVIDENCE']
         sections = [
             {'heading': 'First', 'summary': 'First point', 'transcript': ''},

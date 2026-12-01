@@ -7,7 +7,7 @@ A full-stack app that imports YouTube videos, Apple Podcasts episodes **and** we
 - **Frontend:** TypeScript Obsidian plugin (`obsidian-plugin/`)
 - **Backend:** Python FastAPI with SSE streaming (`backend/`)
 - **Deployment:** macOS LaunchAgents (uvicorn + whisper-server, managed via `backend/scripts/`)
-- **AI:** Anthropic Claude API (Haiku 5.5 / Sonnet 5.5 / Opus 5.5 / Fable 5.1; effort `low` for base, `medium` for extended/focus); optional OpenRouter (DeepSeek V4.1 Flash default, Qwen3.5 Flash, Gemini 3.1 Flash Lite preview), Antigravity subscription (Gemini 3.8 Flash) and Claude subscription (Claude Code CLI with the claude.ai login)
+- **AI:** Anthropic Claude API (Haiku 5.5 / Sonnet 5.5 / Opus 5.5 / Fable 5.1; effort `low` for base, `medium` for extended/focus); optional OpenRouter (DeepSeek V4.1 Flash default, Qwen3.5 Flash, Gemini 3.1 Flash Lite preview), Antigravity subscription (Gemini 4 Neon default, Gemini 4 Hydrogen; both `medium`) and Claude subscription (Claude Code CLI with the claude.ai login)
 - **Local STT:** whisper.cpp via local HTTP server (Apple Silicon, Metal-accelerated)
 
 ## Code Style

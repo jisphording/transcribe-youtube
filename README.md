@@ -330,10 +330,10 @@ tail -f /tmp/whisper-server.log /tmp/whisper-server.err  # logs
 
 ### Antigravity subscription model
 
-Antigravity sends transcript text to Google for Gemini 3.8 Flash processing. YouTube captions, podcast RSS transcripts and Whisper audio transcription still use the existing source flow; audio is not sent to Antigravity for transcription. This provider uses the signed-in Google account's subscription quota. The backend reports zero incremental API-dollar cost; quota is still consumed and is not unlimited or free. API keys do not select or authenticate this provider.
+Antigravity sends transcript text to Google for Gemini 4 Neon or Gemini 4 Hydrogen processing. YouTube captions, podcast RSS transcripts and Whisper audio transcription still use the existing source flow; audio is not sent to Antigravity for transcription. This provider uses the signed-in Google account's subscription quota. The backend reports zero incremental API-dollar cost; quota is still consumed and is not unlimited or free. API keys do not select or authenticate this provider.
 
 1. Install the Antigravity CLI and sign in interactively as the macOS user that runs the backend LaunchAgent, following the [official CLI setup](https://antigravity.google/docs/install?tab=cli). Do not copy credentials into this project.
-2. Check `agy --version` and `agy models` in that account. The supported selection is Gemini 3.8 Flash (medium).
+2. Check `agy --version` and `agy models` in that account. The supported selections are Gemini 4 Neon (medium, default) and Gemini 4 Hydrogen (medium).
 3. Set `ANTIGRAVITY_CLI_PATH` in `backend/.env` to the absolute path of the executable. This is important because the LaunchAgent's PATH does not include `~/.local/bin`. Optionally set `ANTIGRAVITY_TIMEOUT_SECONDS` (default `600`) and `ANTIGRAVITY_VAULT_PATHS` (colon-separated absolute paths that must be denied; the repository and `/Volumes` are denied by default). See [`backend/.env.example`](backend/.env.example).
 4. Restart the backend with `./backend/scripts/stop.sh && ./backend/scripts/start.sh`, then check `./backend/scripts/check.sh` and `curl -fsS http://127.0.0.1:8000/health`.
 5. In **Settings → Media to Obsidian → AI provider**, choose **Antigravity subscription**, then select it for an import.

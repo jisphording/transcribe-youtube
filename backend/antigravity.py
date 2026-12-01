@@ -12,7 +12,11 @@ from pathlib import Path
 from typing import Generator
 
 PREFIX = "antigravity:"
-MODEL = "gemini-3.8-flash-medium"
+MODELS = {
+    "gemini-4-neon-medium": "Gemini 4 Neon (medium)",
+    "gemini-4-hydrogen-medium": "Gemini 4 Hydrogen (medium)",
+}
+MODEL = next(iter(MODELS))
 MODEL_ID = PREFIX + MODEL
 TIMEOUT = int(os.environ.get("ANTIGRAVITY_TIMEOUT_SECONDS", "600"))
 MAX_OUTPUT = 8_000_000
@@ -27,9 +31,14 @@ def is_antigravity(model: str | None) -> bool:
 
 
 def validate_model(model: str) -> str:
-    if model != MODEL_ID:
-        raise ValueError(f"Unsupported Antigravity model: {model}. Choose Gemini 3.8 Flash (medium).")
-    return MODEL
+    name = model.removeprefix(PREFIX) if is_antigravity(model) else ""
+    if name not in MODELS:
+        raise ValueError(f"Unsupported Antigravity model: {model}. Choose {' or '.join(MODELS.values())}.")
+    return name
+
+
+def model_label(model: str) -> str:
+    return f"{MODELS[validate_model(model)]} via Antigravity subscription"
 
 
 _MESSAGES = {
@@ -108,7 +117,7 @@ def _terminate_process_group(pid: int, grace: float = 3.0) -> None:
         pass
 
 
-def _run(system_prompt: str, user_message: str) -> tuple[str, dict]:
+def _run(model: str, system_prompt: str, user_message: str) -> tuple[str, dict]:
     executable = os.environ.get("ANTIGRAVITY_CLI_PATH", "").strip() or shutil.which("agy") or str(Path.home() / ".local/bin/agy")
     if not Path(executable).is_absolute() or not Path(executable).is_file():
         raise RuntimeError("Set ANTIGRAVITY_CLI_PATH to the absolute path of the installed agy executable.")
@@ -167,7 +176,7 @@ Return only the requested JSON. No tools are available.
         profile = base / "agy.sb"
         profile.write_text("\n".join(rules))
         argv = ["/usr/bin/sandbox-exec", "-f", str(profile), executable, "--agent", "transcript-only",
-                "--model", MODEL, "--disable-slash-commands", "--input-format", "stream-json",
+                "--model", model, "--disable-slash-commands", "--input-format", "stream-json",
                 "--output-format", "stream-json", "--print-timeout", f"{max(1, TIMEOUT - 15)}s", "--log-file", str(log)]
         env = os.environ.copy()
         for key in list(env):
@@ -247,10 +256,10 @@ Return only the requested JSON. No tools are available.
 
 
 def stream_antigravity(model: str, system_prompt: str, user_message: str) -> Generator[dict, None, None]:
-    validate_model(model)
+    name = validate_model(model)
     started = time.monotonic()
     yield {"type": "progress", "input_tokens": 0, "output_tokens": 0, "elapsed": 0.0, "phase": "starting"}
-    response, usage = _run(system_prompt, user_message)
+    response, usage = _run(name, system_prompt, user_message)
     yield {"type": "done", "response": response,
            "input_tokens": int(usage.get("input_tokens", usage.get("prompt_tokens", 0)) or 0),
            "output_tokens": int(usage.get("output_tokens", usage.get("completion_tokens", 0)) or 0),

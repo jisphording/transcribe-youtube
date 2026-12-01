@@ -481,8 +481,7 @@ def _resolve_llm(model: str | None, default: str) -> str:
 
 def _llm_label(model: str) -> str:
     if antigravity.is_antigravity(model):
-        antigravity.validate_model(model)
-        return "Gemini 3.8 Flash via Antigravity subscription"
+        return antigravity.model_label(model)
     if claude_cli.is_claude_cli(model):
         return claude_cli.model_label(model)
     if local_llm.is_local(model):

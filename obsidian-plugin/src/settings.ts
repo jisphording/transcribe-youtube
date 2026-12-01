@@ -5,7 +5,7 @@ import {
     Setting,
 } from "obsidian";
 import type YTObsidianPlugin from "./main";
-import { OPENROUTER_MODELS, DEFAULT_OPENROUTER_MODEL, DEFAULT_ANTIGRAVITY_MODEL, CLAUDE_CLI_MODELS, DEFAULT_CLAUDE_CLI_MODEL } from "./llm-models";
+import { OPENROUTER_MODELS, DEFAULT_OPENROUTER_MODEL, ANTIGRAVITY_MODELS, DEFAULT_ANTIGRAVITY_MODEL, CLAUDE_CLI_MODELS, DEFAULT_CLAUDE_CLI_MODEL } from "./llm-models";
 
 export type LlmProvider = "anthropic" | "openrouter" | "antigravity" | "claude-cli";
 
@@ -101,9 +101,9 @@ export class YTObsidianSettingTab extends PluginSettingTab {
         }
         if (this.plugin.settings.llmProvider === "antigravity") {
             new Setting(containerEl).setName("Antigravity model")
-                .setDesc("Gemini 3.8 Flash uses quota from the signed-in Google account.")
+                .setDesc("Gemini 4 Neon and Hydrogen use quota from the signed-in Google account.")
                 .addDropdown((dropdown) => dropdown
-                    .addOption(DEFAULT_ANTIGRAVITY_MODEL, "Gemini 3.8 Flash")
+                    .addOptions(ANTIGRAVITY_MODELS)
                     .setValue(this.plugin.settings.antigravityModel)
                     .onChange(async (value) => {
                         this.plugin.settings.antigravityModel = value;

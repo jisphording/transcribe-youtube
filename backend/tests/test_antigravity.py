@@ -11,9 +11,12 @@ import antigravity
 
 class AntigravityTests(unittest.TestCase):
     def test_model_is_curated_and_unknown_prefix_rejected(self):
-        self.assertTrue(antigravity.is_antigravity("antigravity:gemini-3.8-flash-medium"))
-        with self.assertRaises(ValueError):
-            antigravity.validate_model("antigravity:made-up")
+        self.assertTrue(antigravity.is_antigravity("antigravity:gemini-4-neon-medium"))
+        self.assertEqual(antigravity.validate_model("antigravity:gemini-4-neon-medium"), "gemini-4-neon-medium")
+        self.assertEqual(antigravity.validate_model("antigravity:gemini-4-hydrogen-medium"), "gemini-4-hydrogen-medium")
+        for bad in ("antigravity:made-up", "antigravity:gemini-3.8-flash-medium", "gemini-4-neon-medium"):
+            with self.assertRaises(ValueError):
+                antigravity.validate_model(bad)
 
     def test_envelope_parsing_uses_terminal_result_and_usage(self):
         response, usage = antigravity._terminal_result([
@@ -59,8 +62,9 @@ class AntigravityTests(unittest.TestCase):
                 def poll(self): return 0
             popen.return_value = Child()
             with patch.dict(os.environ, {"ANTIGRAVITY_CLI_PATH": str(exe), "ANTIGRAVITY_TIMEOUT_SECONDS": "30", "ANTHROPIC_API_KEY": "secret", "GEMINI_API_KEY": "secret"}, clear=False):
-                response, _ = antigravity._run("system", "transcript")
+                response, _ = antigravity._run("gemini-4-hydrogen-medium", "system", "transcript")
             argv, kwargs = popen.call_args
+            self.assertEqual(argv[0][argv[0].index("--model") + 1], "gemini-4-hydrogen-medium")
             self.assertEqual(response, '{"summary":"ok"}')
             self.assertIn("/usr/bin/sandbox-exec", argv[0][0])
             self.assertIn("--agent", argv[0])
@@ -73,8 +77,9 @@ class AntigravityTests(unittest.TestCase):
             self.assertEqual(kwargs["cwd"].name, "workspace")
 
     def test_provider_yields_subscription_cost_zero(self):
-        with patch.object(antigravity, "_run", return_value=('{"summary":"ok"}', {"input_tokens": 10, "output_tokens": 3, "thinking_tokens": 2, "cache_read_tokens": 1})):
-            updates = list(antigravity.stream_antigravity(antigravity.MODEL_ID, "system", "source"))
+        with patch.object(antigravity, "_run", return_value=('{"summary":"ok"}', {"input_tokens": 10, "output_tokens": 3, "thinking_tokens": 2, "cache_read_tokens": 1})) as run:
+            updates = list(antigravity.stream_antigravity("antigravity:gemini-4-hydrogen-medium", "system", "source"))
+        self.assertEqual(run.call_args.args[0], "gemini-4-hydrogen-medium")
         self.assertEqual(updates[-1]["cost_usd"], 0.0)
         self.assertEqual(updates[-1]["thinking_tokens"], 2)
         self.assertEqual(updates[-1]["cache_read_tokens"], 1)
@@ -99,7 +104,7 @@ class AntigravityTests(unittest.TestCase):
             with patch.dict(os.environ, {"ANTIGRAVITY_CLI_PATH": str(link)}), \
                     patch.object(antigravity.subprocess, "Popen", side_effect=start), \
                     patch.object(antigravity, "_terminate_process_group"):
-                antigravity._run("system", "source")
+                antigravity._run(antigravity.MODEL, "system", "source")
 
             self.assertEqual(captured["argv"][3], str(executable))
             self.assertIn(f'(literal "{executable}")', captured["profile"])
@@ -132,7 +137,7 @@ class AntigravityTests(unittest.TestCase):
             with patch.dict(os.environ, {"ANTIGRAVITY_CLI_PATH": str(exe)}, clear=False), \
                     patch.object(antigravity, "TIMEOUT", 1):
                 with self.assertRaisesRegex(RuntimeError, "timed out"):
-                    antigravity._run("system", "source")
+                    antigravity._run(antigravity.MODEL, "system", "source")
             self.assertTrue(any(call.args == (44, antigravity.signal.SIGTERM) for call in killpg.call_args_list))
             self.assertTrue(any(call.args == (44, antigravity.signal.SIGKILL) for call in killpg.call_args_list))
             self.assertEqual(child.waits, 2)
@@ -166,7 +171,7 @@ class AntigravityTests(unittest.TestCase):
             with patch.dict(os.environ, {"ANTIGRAVITY_CLI_PATH": str(exe)}, clear=False), \
                     patch.object(antigravity, "_terminate_process_group"):
                 with self.assertRaisesRegex(RuntimeError, "malformed stream JSON"):
-                    antigravity._run("system", "source")
+                    antigravity._run(antigravity.MODEL, "system", "source")
 
     @patch.object(antigravity.os, "uname")
     @patch.object(antigravity.subprocess, "Popen")
@@ -187,7 +192,7 @@ class AntigravityTests(unittest.TestCase):
             with patch.dict(os.environ, {"ANTIGRAVITY_CLI_PATH": str(exe)}, clear=False), \
                     patch.object(antigravity, "MAX_OUTPUT", 128):
                 with self.assertRaisesRegex(RuntimeError, "output exceeded"):
-                    antigravity._run("system", "source")
+                    antigravity._run(antigravity.MODEL, "system", "source")
 
 
 class CliErrorDetailTests(unittest.TestCase):
@@ -265,7 +270,7 @@ class CliErrorDetailTests(unittest.TestCase):
             with patch.dict(os.environ, {"ANTIGRAVITY_CLI_PATH": str(exe)}, clear=False), \
                     patch.object(antigravity, "_terminate_process_group"):
                 with self.assertRaises(RuntimeError) as raised:
-                    antigravity._run("system", "source")
+                    antigravity._run(antigravity.MODEL, "system", "source")
             self.assertIn("macOS sandbox", str(raised.exception))
             self.assertNotIn("sk-FAKE-TOKEN-123", str(raised.exception))
 

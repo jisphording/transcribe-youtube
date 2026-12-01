@@ -5,6 +5,7 @@ import { YTObsidianSettings, DEFAULT_SETTINGS, YTObsidianSettingTab, FolderKey }
 import { YouTubeImportModal } from "./import-modal";
 import { QueueView, QUEUE_VIEW_TYPE } from "./queue-view";
 import { extractAppleEpisodeId, extractVideoId, noteHasTranscript, parseUpgradeParams, splitFrontmatter } from "./url-utils";
+import { ANTIGRAVITY_MODELS, DEFAULT_ANTIGRAVITY_MODEL } from "./llm-models";
 
 export interface UpgradeTarget {
     path: string;
@@ -122,7 +123,9 @@ export default class YTObsidianPlugin extends Plugin {
         if (hasLegacy || isOldDefault) delete saved.mediaTranscriptsFolder;
 
         this.settings = Object.assign({}, DEFAULT_SETTINGS, saved);
-        if (hasLegacy || isOldDefault) await this.saveSettings();
+        const staleAntigravity = !(this.settings.antigravityModel in ANTIGRAVITY_MODELS);
+        if (staleAntigravity) this.settings.antigravityModel = DEFAULT_ANTIGRAVITY_MODEL;
+        if (hasLegacy || isOldDefault || staleAntigravity) await this.saveSettings();
     }
 
     async saveSettings() {

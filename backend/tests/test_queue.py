@@ -85,7 +85,7 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.root / 'YouTube/router.md').read_text(), 'summary')
 
     async def test_antigravity_options_survive_restart_retry_and_worker_dispatch(self):
-        model = 'antigravity:gemini-3.8-flash-medium'
+        model = 'antigravity:gemini-4-neon-medium'
         req = QueueItemRequest(
             url='https://podcasts.apple.com/us/podcast/test/id123?i=456',
             options=BatchOptions(model=model, extended_model=model, extended_summary=True,
@@ -115,7 +115,7 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(seen[0].include_transcript)
 
     async def test_quota_failure_does_not_write_or_pause_youtube_lane(self):
-        model = 'antigravity:gemini-3.8-flash-medium'
+        model = 'antigravity:gemini-4-neon-medium'
         req = QueueItemRequest(url='https://www.youtube.com/watch?v=abcdefghijk',
             options=BatchOptions(model=model, extended_model=model), vault_root=str(self.root),
             folders=self.folders, scan_roots=[str(self.root)])
