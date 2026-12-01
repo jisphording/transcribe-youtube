@@ -103,7 +103,7 @@ ok "Agent loaded — backend will auto-start on login"
 step "Waiting for backend to come up"
 
 HEALTHY=0
-for i in {1..20}; do
+for i in {1..120}; do
     if curl -fs http://127.0.0.1:8000/health >/dev/null 2>&1; then
         ok "Backend healthy: http://127.0.0.1:8000"
         HEALTHY=1

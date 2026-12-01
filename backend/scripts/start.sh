@@ -15,7 +15,7 @@ else
     echo "Loaded."
 fi
 
-for i in {1..20}; do
+for i in {1..120}; do
     if curl -fs http://127.0.0.1:8000/health >/dev/null 2>&1; then
         echo "✓ Backend healthy: http://127.0.0.1:8000"
         exit 0
